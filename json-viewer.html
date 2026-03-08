@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>JSON Viewer</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #070a08;
+    --surface: #0c100d;
+    --border: #142212;
+    --text: #9fbe8a;
+    --muted: #d4c84a;       /* yellow — logo, idle status, hints */
+    --line-num: #7a7030;    /* visible amber for line numbers */
+    --string: #3df5c0;      /* cyan */
+    --number: #f03aff;      /* magenta */
+    --boolean: #f0c050;     /* yellow */
+    --null: #ff4466;        /* hot pink/red */
+    --key: #f0d040;         /* bright yellow for keys */
+    --brace: #3a6830;
+    --error-bg: #120909;
+    --error: #ff4466;
+    --success: #52e87a;
+    --fold-hover: #0c1f0a;
+  }
+
+  html, body {
+    height: 100%;
+    width: 100%;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'JetBrains Mono', monospace;
+  }
+
+  #app {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    width: 100vw;
+  }
+
+  /* ── Header ── */
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 16px;
+    height: 50px;
+    flex-shrink: 0;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    user-select: none;
+  }
+
+  .logo {
+    font-size: 15px;
+    font-weight: 500;
+    color: var(--muted);
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+  }
+  .logo em { color: var(--key); font-style: normal; }
+
+  #status {
+    font-size: 13px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--muted);
+    transition: color 0.2s;
+  }
+  .dot {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: var(--muted);
+    transition: background 0.2s, box-shadow 0.2s;
+    flex-shrink: 0;
+  }
+  #status.valid .dot  { background: var(--success); box-shadow: 0 0 8px var(--success); }
+  #status.error .dot  { background: var(--error);   box-shadow: 0 0 8px var(--error); }
+  #status.valid       { color: var(--success); }
+  #status.error       { color: var(--error); }
+
+  .actions { display: flex; gap: 7px; }
+
+  button {
+    background: none;
+    border: 1px solid #3a6025;
+    color: #d0f0a8;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12px;
+    padding: 6px 14px;
+    border-radius: 4px;
+    cursor: pointer;
+    letter-spacing: 0.05em;
+    transition: border-color 0.15s, color 0.15s, box-shadow 0.15s;
+  }
+  button:hover {
+    border-color: var(--success);
+    color: var(--success);
+    box-shadow: 0 0 10px rgba(82,232,122,0.2);
+  }
+
+  /* ── Raw input (paste zone) ── */
+  #raw-wrap {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+  }
+
+  #raw-input {
+    flex: 1;
+    resize: none;
+    background: var(--bg);
+    color: var(--key);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12.5px;
+    line-height: 1.75;
+    padding: 14px 16px 14px 58px;
+    border: none;
+    outline: none;
+    overflow: auto;
+    caret-color: var(--success);
+  }
+  #raw-input::selection { background: #132010; }
+  #raw-input::-webkit-scrollbar { width: 5px; }
+  #raw-input::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+  #raw-input::placeholder { color: #7a6e1a; }   /* readable dim yellow */
+
+  .raw-hint {
+    position: absolute;
+    bottom: 14px;
+    right: 18px;
+    font-size: 11px;
+    color: #5a5010;
+    letter-spacing: 0.08em;
+    pointer-events: none;
+  }
+
+  /* ── Formatted tree ── */
+  #tree-wrap {
+    flex: 1;
+    overflow: auto;
+    display: none;
+  }
+  #tree-wrap::-webkit-scrollbar { width: 5px; height: 5px; }
+  #tree-wrap::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+  #error-box {
+    display: none;
+    margin: 12px 14px;
+    padding: 12px 16px;
+    color: var(--error);
+    background: var(--error-bg);
+    border-left: 2px solid var(--error);
+    border-radius: 2px;
+    font-size: 12px;
+    line-height: 1.65;
+    white-space: pre-wrap;
+  }
+
+  .jtree { padding: 8px 0 24px; min-width: max-content; }
+
+  .jl {
+    display: flex;
+    align-items: baseline;
+    min-height: 21px;
+    line-height: 1.75;
+    font-size: 12.5px;
+  }
+  .jl:hover { background: rgba(82,232,122,0.028); }
+
+  .ln {
+    min-width: 46px;
+    padding-right: 14px;
+    text-align: right;
+    color: var(--line-num);
+    font-size: 10px;
+    user-select: none;
+    flex-shrink: 0;
+    position: sticky;
+    left: 0;
+    background: var(--bg);
+    z-index: 1;
+  }
+
+  .fbt {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 13px; height: 13px;
+    cursor: pointer;
+    color: var(--muted);
+    font-size: 9px;
+    user-select: none;
+    flex-shrink: 0;
+    margin-right: 3px;
+    border-radius: 2px;
+    transition: color 0.1s, background 0.1s;
+  }
+  .fbt:hover { color: var(--success); background: var(--fold-hover); }
+
+  .fgap { display: inline-block; width: 13px; margin-right: 3px; flex-shrink: 0; }
+
+  .lc { white-space: pre; padding-right: 24px; }
+
+  .jk  { color: var(--key); }
+  .js  { color: var(--string); }
+  .jn  { color: var(--number); }
+  .jb  { color: var(--boolean); }
+  .jnl { color: var(--null); }
+  .jbr { color: var(--brace); }
+  .jp  { color: var(--muted); }
+
+  .fi {
+    color: var(--muted);
+    font-size: 10.5px;
+    cursor: pointer;
+  }
+  .fi:hover { color: var(--text); }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <header>
+    <div class="logo"><em>&gt;_</em>&nbsp;&nbsp;json<em>.</em>view</div>
+    <div id="status">
+      <div class="dot"></div>
+      <span id="stxt">ready</span>
+    </div>
+    <div class="actions">
+      <button onclick="expandAll()">expand all</button>
+      <button onclick="collapseAll()">collapse all</button>
+      <button onclick="copyFmt(event)">copy formatted</button>
+      <button onclick="editRaw()">edit raw</button>
+      <button onclick="clearAll()">clear</button>
+    </div>
+  </header>
+
+  <!-- Paste zone -->
+  <div id="raw-wrap">
+    <textarea id="raw-input" spellcheck="false"
+      placeholder="&#9658;  paste json here — formats automatically"></textarea>
+    <span class="raw-hint">paste or type</span>
+  </div>
+
+  <!-- Formatted view -->
+  <div id="tree-wrap">
+    <div id="error-box"></div>
+    <div class="jtree" id="jtree"></div>
+  </div>
+
+</div>
+<script>
+const rawWrap  = document.getElementById('raw-wrap');
+const rawInput = document.getElementById('raw-input');
+const treeWrap = document.getElementById('tree-wrap');
+const errorBox = document.getElementById('error-box');
+const jtree    = document.getElementById('jtree');
+const status   = document.getElementById('status');
+const stxt     = document.getElementById('stxt');
+
+let parsed = null;
+let folded = new Set();
+let lnum   = 0;
+
+function setSt(cls, msg) {
+  status.className = cls;
+  stxt.textContent = msg;
+}
+
+// ── Input handlers ─────────────────────────────────────────────────────────
+rawInput.addEventListener('paste', () => setTimeout(parse, 0));
+rawInput.addEventListener('blur', parse);
+
+function parse() {
+  const v = rawInput.value.trim();
+  if (!v) { setSt('', 'ready'); return; }
+  try {
+    parsed = JSON.parse(v);
+    folded.clear();
+    showTree();
+    setSt('valid', 'valid · ' + nodeCount(parsed) + ' nodes');
+  } catch(e) {
+    parsed = null;
+    showError(e.message);
+    setSt('error', 'invalid json');
+  }
+}
+
+function showTree() {
+  rawWrap.style.display  = 'none';
+  treeWrap.style.display = 'block';
+  errorBox.style.display = 'none';
+  render();
+}
+
+function showError(msg) {
+  rawWrap.style.display  = 'none';
+  treeWrap.style.display = 'block';
+  errorBox.style.display = 'block';
+  errorBox.textContent   = '⚠  parse error\n\n' + msg;
+  jtree.innerHTML        = '';
+}
+
+function editRaw() {
+  if (parsed !== null) rawInput.value = JSON.stringify(parsed, null, 2);
+  rawWrap.style.display  = 'flex';
+  treeWrap.style.display = 'none';
+  rawInput.focus();
+}
+
+function clearAll() {
+  parsed = null;
+  folded.clear();
+  rawInput.value = '';
+  rawWrap.style.display  = 'flex';
+  treeWrap.style.display = 'none';
+  setSt('', 'ready');
+}
+
+// ── Render ──────────────────────────────────────────────────────────────────
+function render() {
+  lnum = 0;
+  jtree.innerHTML = '';
+  buildTree(parsed, '', 0).forEach(l => jtree.appendChild(l));
+}
+
+function buildTree(val, path, depth) {
+  const lines   = [];
+  const type    = vtype(val);
+  const isFold  = folded.has(path);
+
+  if (type !== 'object' && type !== 'array') {
+    lines.push(mkL(depth, null, null, renderVal(val)));
+    return lines;
+  }
+
+  const isObj   = type === 'object';
+  const op      = isObj ? '{' : '[';
+  const cl      = isObj ? '}' : ']';
+  const entries = isObj ? Object.entries(val) : val.map((v, i) => [i, v]);
+
+  if (!entries.length) {
+    lines.push(mkL(depth, null, null, `<span class="jbr">${op}${cl}</span>`));
+    return lines;
+  }
+
+  // Opening line
+  const ol = mkL(depth, path, !isFold, `<span class="jbr">${op}</span>`);
+  if (isFold) {
+    const c = entries.length;
+    ol.querySelector('.lc').innerHTML +=
+      `<span class="fi" onclick="toggle('${ep(path)}')">&nbsp;…&thinsp;${c}&thinsp;${c===1?'item':'items'}&thinsp;…&nbsp;</span><span class="jbr">${cl}</span>`;
+  }
+  lines.push(ol);
+  if (isFold) return lines;
+
+  entries.forEach(([key, cv], i) => {
+    const last  = i === entries.length - 1;
+    const cp    = isObj ? path + '.' + key : path + '[' + key + ']';
+    const ct    = vtype(cv);
+    const comma = last ? '' : '<span class="jp">,</span>';
+    const kspan = isObj ? `<span class="jk">"${eh(key)}"</span><span class="jp">: </span>` : '';
+
+    if (ct !== 'object' && ct !== 'array') {
+      lines.push(mkL(depth+1, null, null, kspan + renderVal(cv) + comma));
+      return;
+    }
+
+    const cop   = ct === 'object' ? '{' : '[';
+    const ccl   = ct === 'object' ? '}' : ']';
+    const cen   = ct === 'object' ? Object.entries(cv) : cv.map((v,i)=>[i,v]);
+    const cfold = folded.has(cp);
+
+    if (!cen.length) {
+      lines.push(mkL(depth+1, null, null, kspan + `<span class="jbr">${cop}${ccl}</span>` + comma));
+      return;
+    }
+
+    const cOL = mkL(depth+1, cp, !cfold, kspan + `<span class="jbr">${cop}</span>`);
+    if (cfold) {
+      const c = cen.length;
+      cOL.querySelector('.lc').innerHTML +=
+        `<span class="fi" onclick="toggle('${ep(cp)}')">&nbsp;…&thinsp;${c}&thinsp;${c===1?'item':'items'}&thinsp;…&nbsp;</span><span class="jbr">${ccl}</span>` + comma;
+      lines.push(cOL);
+      return;
+    }
+    lines.push(cOL);
+
+    const nested = buildTree(cv, cp, depth+1);
+    nested.slice(1).forEach((l, li, arr) => {
+      if (li === arr.length - 1 && !last) {
+        l.querySelector('.lc').innerHTML += '<span class="jp">,</span>';
+      }
+      lines.push(l);
+    });
+  });
+
+  lines.push(mkL(depth, null, null, `<span class="jbr">${cl}</span>`));
+  return lines;
+}
+
+function mkL(depth, path, isOpen, html) {
+  lnum++;
+  const div = document.createElement('div');
+  div.className = 'jl';
+
+  const ln = document.createElement('span');
+  ln.className = 'ln';
+  ln.textContent = lnum;
+
+  const ind = document.createElement('span');
+  ind.style.cssText = `display:inline-block;width:${depth*16}px;flex-shrink:0`;
+
+  let fb;
+  if (path !== null) {
+    fb = document.createElement('span');
+    fb.className = 'fbt';
+    fb.innerHTML = isOpen ? '▾' : '▸';
+    fb.onclick   = () => toggle(path);
+  } else {
+    fb = document.createElement('span');
+    fb.className = 'fgap';
+  }
+
+  const lc = document.createElement('span');
+  lc.className = 'lc';
+  lc.innerHTML  = html;
+
+  div.appendChild(ln);
+  div.appendChild(ind);
+  div.appendChild(fb);
+  div.appendChild(lc);
+  return div;
+}
+
+function toggle(path) {
+  folded.has(path) ? folded.delete(path) : folded.add(path);
+  render();
+}
+
+// ── Actions ─────────────────────────────────────────────────────────────────
+function expandAll()  { if (!parsed) return; folded.clear(); render(); }
+function collapseAll() {
+  if (!parsed) return;
+  folded.clear();
+  collectPaths(parsed, '');
+  render();
+}
+function collectPaths(val, path) {
+  if (!val || typeof val !== 'object') return;
+  const en = Array.isArray(val) ? val.map((v,i)=>[i,v]) : Object.entries(val);
+  if (en.length) folded.add(path);
+  en.forEach(([k, v]) => collectPaths(v, Array.isArray(val) ? path+'['+k+']' : path+'.'+k));
+}
+function copyFmt(e) {
+  if (!parsed) return;
+  navigator.clipboard.writeText(JSON.stringify(parsed, null, 2)).then(() => {
+    const b = e.target; b.textContent='copied!';
+    setTimeout(() => b.textContent='copy formatted', 1400);
+  });
+}
+
+// ── Helpers ──────────────────────────────────────────────────────────────────
+function renderVal(v) {
+  const t = vtype(v);
+  if (t==='string')  return `<span class="js">"${eh(v)}"</span>`;
+  if (t==='number')  return `<span class="jn">${v}</span>`;
+  if (t==='boolean') return `<span class="jb">${v}</span>`;
+  if (t==='null')    return `<span class="jnl">null</span>`;
+  return eh(String(v));
+}
+function vtype(v) {
+  if (v === null)        return 'null';
+  if (Array.isArray(v)) return 'array';
+  return typeof v;
+}
+function eh(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function ep(p) { return p.replace(/\\/g,'\\\\').replace(/'/g,"\\'"); }
+function nodeCount(v, n=0) {
+  if (v && typeof v==='object') {
+    return (Array.isArray(v)?v:Object.values(v)).reduce((a,c)=>nodeCount(c,a), n+1);
+  }
+  return n+1;
+}
+function debounce(fn, ms) {
+  let t; return (...a) => { clearTimeout(t); t = setTimeout(()=>fn(...a), ms); };
+}
+</script>
+</body>
+</html>
